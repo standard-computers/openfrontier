@@ -20,6 +20,7 @@ export type Database = {
           id: string
           username: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id: string
@@ -84,6 +85,7 @@ export type Database = {
           use_life: boolean
           xp_amount: number
         }
+        ComputedFields: never
         Insert: {
           base_value?: number
           can_float_on_water?: boolean
@@ -203,6 +205,7 @@ export type Database = {
           tile_y: number
           world_id: string
         }
+        ComputedFields: never
         Insert: {
           amount?: number | null
           created_at?: string
@@ -247,6 +250,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           role: Database["public"]["Enums"]["app_role"]
@@ -265,6 +269,7 @@ export type Database = {
           strangers: Json | null
           world_id: string
         }
+        ComputedFields: never
         Insert: {
           revision?: number
           strangers?: Json | null
@@ -290,16 +295,17 @@ export type Database = {
           id: string
           joined_at: string
           land_trade_coins: number
-          player_data: Json
+          player_data: NonNullable<Json>
           role: string
           user_id: string
           world_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           joined_at?: string
           land_trade_coins?: number
-          player_data?: Json
+          player_data?: NonNullable<Json>
           role?: string
           user_id: string
           world_id: string
@@ -308,7 +314,7 @@ export type Database = {
           id?: string
           joined_at?: string
           land_trade_coins?: number
-          player_data?: Json
+          player_data?: NonNullable<Json>
           role?: string
           user_id?: string
           world_id?: string
@@ -331,18 +337,19 @@ export type Database = {
           enable_strangers: boolean
           id: string
           join_code: string
-          map_data: Json
-          markets: Json
+          map_data: NonNullable<Json>
+          markets: NonNullable<Json>
           name: string
           npc_aggression: string
           npc_count: number
-          npc_land_trade_coins: Json
-          npc_tax_rates: Json
+          npc_land_trade_coins: NonNullable<Json>
+          npc_tax_rates: NonNullable<Json>
           resource_ids: string[]
-          resources: Json
+          resources: NonNullable<Json>
           stranger_density: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           enable_markets?: boolean
@@ -350,15 +357,15 @@ export type Database = {
           enable_strangers?: boolean
           id?: string
           join_code?: string
-          map_data: Json
-          markets?: Json
+          map_data: NonNullable<Json>
+          markets?: NonNullable<Json>
           name: string
           npc_aggression?: string
           npc_count?: number
-          npc_land_trade_coins?: Json
-          npc_tax_rates?: Json
+          npc_land_trade_coins?: NonNullable<Json>
+          npc_tax_rates?: NonNullable<Json>
           resource_ids?: string[]
-          resources: Json
+          resources: NonNullable<Json>
           stranger_density?: number
           updated_at?: string
         }
@@ -369,15 +376,15 @@ export type Database = {
           enable_strangers?: boolean
           id?: string
           join_code?: string
-          map_data?: Json
-          markets?: Json
+          map_data?: NonNullable<Json>
+          markets?: NonNullable<Json>
           name?: string
           npc_aggression?: string
           npc_count?: number
-          npc_land_trade_coins?: Json
-          npc_tax_rates?: Json
+          npc_land_trade_coins?: NonNullable<Json>
+          npc_tax_rates?: NonNullable<Json>
           resource_ids?: string[]
-          resources?: Json
+          resources?: NonNullable<Json>
           stranger_density?: number
           updated_at?: string
         }
@@ -392,7 +399,10 @@ export type Database = {
         Args: { _citizen: Json; _day: number; _prior: Json; _rate: number }
         Returns: Json
       }
-      can_edit_all_resources: { Args: never; Returns: boolean }
+      can_edit_all_resources: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
       create_player_tile_request: {
         Args: {
           _amount?: number
