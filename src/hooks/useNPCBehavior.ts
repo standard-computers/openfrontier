@@ -2,7 +2,9 @@ import { useEffect, useCallback, useRef } from 'react';
 import { GameWorld, NPC, WorldMap, Resource, InventorySlot, calculateTileValue, TILE_TYPES, isAdjacentToOwnedLand, ownsAnyTile } from '@/types/game';
 
 import { getNpcActionInterval } from '@/lib/npcAggression';
-import { gatherTileResource } from '@/lib/resourceProduction';
+import { gatherTileResource, getWorldGameHour } from '@/lib/resourceProduction';
+import { getNpcStrategy, planNpcClaims, sellNpcGoods, pickNpcBuild, isEmptyOwnedTile, Pos } from '@/lib/npcStrategy';
+import type { NpcAggression } from '@/lib/npcAggression';
 import { addToInventory } from '@/types/game';
 const NPC_CLAIM_CHANCE = 0.3; // 30% chance to claim a tile when possible
 const NPC_GATHER_CHANCE = 0.5; // 50% chance to gather resources
@@ -181,51 +183,96 @@ export const useNPCBehavior = ({ world, setWorld, saveMapData }: UseNPCBehaviorP
     return { ...npc, position: newPos };
   }, [getAdjacentTiles]);
 
-  // Process one NPC's turn
-  const processNPCTurn = useCallback((npc: NPC, currentMap: WorldMap, resources: Resource[]): {
+  // Owned-tile index per NPC, rebuilt periodically and extended as claims happen
+  const ownedRef = useRef<{ builtAt: number; byNpc: Record<string, Pos[]> }>({ builtAt: 0, byNpc: {} });
+  const getOwnedIndex = useCallback((map: WorldMap, npcs: NPC[]) => {
+    const now = Date.now();
+    if (now - ownedRef.current.builtAt < 10000) return ownedRef.current.byNpc;
+    const ids = new Set(npcs.map(n => n.id));
+    const byNpc: Record<string, Pos[]> = {};
+    npcs.forEach(n => { byNpc[n.id] = []; });
+    for (let y = 0; y < map.height; y++) {
+      const row = map.tiles[y];
+      for (let x = 0; x < map.width; x++) {
+        const c = row[x]?.claimedBy;
+        if (c && ids.has(c)) byNpc[c].push({ x, y });
+      }
+    }
+    ownedRef.current = { builtAt: now, byNpc };
+    return byNpc;
+  }, []);
+
+  // Process one NPC's turn: sell goods -> expand territory -> build -> gather -> move
+  const processNPCTurn = useCallback((npc: NPC, currentMap: WorldMap, resources: Resource[], owned: Pos[], aggression: NpcAggression | undefined, gameHour: number): {
     npc: NPC;
     mapTiles?: WorldMap['tiles'];
   } => {
+    const strategy = getNpcStrategy(aggression);
     let updatedNpc: NPC = { ...npc, lastActionTime: Date.now() };
-    let newMapTiles: WorldMap['tiles'] | undefined;
-    
-    // Priority 1: Claim nearby tiles
-    if (Math.random() < NPC_CLAIM_CHANCE) {
-      const unclaimedTiles = getNearbyUnclaimedTiles(updatedNpc, currentMap, 2);
-      if (unclaimedTiles.length > 0) {
-        // Prefer tiles with resources
-        const tilesWithResources = unclaimedTiles.filter(pos => 
-          currentMap.tiles[pos.y][pos.x].resources.length > 0
-        );
-        const targetTiles = tilesWithResources.length > 0 ? tilesWithResources : unclaimedTiles;
-        const targetTile = targetTiles[Math.floor(Math.random() * targetTiles.length)];
-        
-        const claimResult = npcClaimTile(updatedNpc, targetTile.x, targetTile.y, currentMap, resources);
-        if (claimResult) {
-          updatedNpc = claimResult.newNpc;
-          newMapTiles = claimResult.newTiles;
-          return { npc: updatedNpc, mapTiles: newMapTiles };
+    let tiles = currentMap.tiles;
+    let changed = false;
+    // Drop stale entries (lost via negotiations)
+    for (let i = owned.length - 1; i >= 0; i--) {
+      if (tiles[owned[i].y]?.[owned[i].x]?.claimedBy !== npc.id) owned.splice(i, 1);
+    }
+
+    // 1. Sell gathered goods for income
+    const sold = sellNpcGoods(updatedNpc.inventory, resources);
+    if (sold.earned > 0) updatedNpc = { ...updatedNpc, coins: updatedNpc.coins + sold.earned, inventory: sold.inventory };
+
+    // 2. Expand contiguously
+    const plan = planNpcClaims(tiles, owned, updatedNpc.coins, resources, strategy, updatedNpc.position);
+    if (plan.claims.length > 0) {
+      tiles = [...tiles];
+      const inventory = [...updatedNpc.inventory];
+      for (const c of plan.claims) {
+        const row = tiles[c.y] === currentMap.tiles[c.y] ? [...tiles[c.y]] : tiles[c.y];
+        const tile = row[c.x];
+        for (const res of tile.resources) addToInventory(inventory, res, 1);
+        row[c.x] = { ...tile, claimedBy: npc.id, resources: [] };
+        tiles[c.y] = row;
+        owned.push(c);
+      }
+      const last = plan.claims[plan.claims.length - 1];
+      updatedNpc = { ...updatedNpc, coins: updatedNpc.coins - plan.spent, inventory, position: last };
+      changed = true;
+    }
+
+    // 3. Buy and place a building on an empty owned tile
+    if (owned.length > 0 && Math.random() < strategy.buildChance) {
+      const build = pickNpcBuild(resources, updatedNpc.coins);
+      if (build) {
+        for (let tries = 0; tries < 8; tries++) {
+          const spot = owned[Math.floor(Math.random() * owned.length)];
+          const tile = tiles[spot.y]?.[spot.x];
+          if (!isEmptyOwnedTile(tile, npc.id)) continue;
+          if (!changed) tiles = [...tiles];
+          const row = tiles[spot.y] === currentMap.tiles[spot.y] ? [...tiles[spot.y]] : tiles[spot.y];
+          row[spot.x] = {
+            ...tile!,
+            resources: [build.id],
+            placedResources: [build.id],
+            ...(build.producesResource ? { resourceProductionHour: { [build.id]: gameHour } } : {}),
+          };
+          tiles[spot.y] = row;
+          updatedNpc = { ...updatedNpc, coins: updatedNpc.coins - (build.coinValue || 0) };
+          changed = true;
+          break;
         }
       }
     }
-    
-    // Priority 3: Gather from owned tiles
+    if (changed) return { npc: updatedNpc, mapTiles: tiles };
+
+    // 4. Gather from owned tiles
     if (Math.random() < NPC_GATHER_CHANCE) {
       const gatherResult = npcGatherFromTile(updatedNpc, currentMap);
-      if (gatherResult) {
-        updatedNpc = gatherResult.newNpc;
-        newMapTiles = gatherResult.newTiles;
-        return { npc: updatedNpc, mapTiles: newMapTiles };
-      }
+      if (gatherResult) return { npc: gatherResult.newNpc, mapTiles: gatherResult.newTiles };
     }
-    
-    // Priority 4: Move around
-    if (Math.random() < NPC_MOVE_CHANCE) {
-      updatedNpc = npcMove(updatedNpc, currentMap);
-    }
-    
-    return { npc: updatedNpc, mapTiles: newMapTiles };
-  }, [getNearbyUnclaimedTiles, npcClaimTile, npcGatherFromTile, npcMove]);
+
+    // 5. Move around
+    if (Math.random() < NPC_MOVE_CHANCE) updatedNpc = npcMove(updatedNpc, currentMap);
+    return { npc: updatedNpc };
+  }, [npcGatherFromTile, npcMove]);
 
   // Main NPC behavior loop
   useEffect(() => {
@@ -244,8 +291,11 @@ export const useNPCBehavior = ({ world, setWorld, saveMapData }: UseNPCBehaviorP
         const updatedNpcs: NPC[] = [];
         let mapChanged = false;
         
+        const ownedIndex = getOwnedIndex(prev.map, prev.npcs);
+        const gameHour = getWorldGameHour(prev.createdAt);
         for (const npc of prev.npcs) {
-          const result = processNPCTurn(npc, currentMap, prev.resources);
+          if (!ownedIndex[npc.id]) ownedIndex[npc.id] = [];
+          const result = processNPCTurn(npc, currentMap, prev.resources, ownedIndex[npc.id], prev.npcAggression, gameHour);
           updatedNpcs.push(result.npc);
           
           if (result.mapTiles) {
@@ -280,7 +330,7 @@ export const useNPCBehavior = ({ world, setWorld, saveMapData }: UseNPCBehaviorP
         saveTimeoutRef.current = null;
       }
     };
-  }, [world.enableNpcs, world.npcs?.length, world.npcAggression, processNPCTurn, setWorld]);
+  }, [world.enableNpcs, world.npcs?.length, world.npcAggression, processNPCTurn, getOwnedIndex, setWorld]);
 
   return null;
 };
