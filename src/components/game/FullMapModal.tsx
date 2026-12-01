@@ -1,4 +1,4 @@
-import { useMemo, useState, useCallback } from 'react';
+import { useMemo, useState, useCallback, useEffect, useRef, useLayoutEffect } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { WorldMap, Position, Market } from '@/types/game';
@@ -40,26 +40,71 @@ const FullMapModal = ({
 }: FullMapModalProps) => {
   const [zoom, setZoom] = useState(1);
 
-  const handleZoomIn = useCallback(() => {
-    setZoom(z => Math.min(z + 0.25, 4));
+  const MIN_ZOOM = 0.25, MAX_ZOOM = 12;
+  const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  // Point (in viewport px) to keep stationary after the next zoom render
+  const anchorRef = useRef<{ px: number; py: number; cx: number; cy: number } | null>(null);
+  const dragRef = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+
+  const zoomAt = useCallback((next: number, px?: number, py?: number) => {
+    const el = viewportRef.current;
+    const cur = zoomRef.current;
+    const z = clampZoom(next);
+    if (!el || z === cur) return;
+    const ax = px ?? el.clientWidth / 2;
+    const ay = py ?? el.clientHeight / 2;
+    // Content coordinate under the anchor, in unzoomed units
+    anchorRef.current = { px: ax, py: ay, cx: (el.scrollLeft + ax) / cur, cy: (el.scrollTop + ay) / cur };
+    zoomRef.current = z;
+    setZoom(z);
   }, []);
 
-  const handleZoomOut = useCallback(() => {
-    setZoom(z => Math.max(z - 0.25, 0.25));
-  }, []);
+  useLayoutEffect(() => {
+    const el = viewportRef.current;
+    const a = anchorRef.current;
+    if (!el || !a) return;
+    el.scrollLeft = a.cx * zoom - a.px;
+    el.scrollTop = a.cy * zoom - a.py;
+    anchorRef.current = null;
+  }, [zoom]);
 
-  const handleResetZoom = useCallback(() => {
-    setZoom(1);
-  }, []);
+  const handleZoomIn = useCallback(() => zoomAt(zoomRef.current * 1.25), [zoomAt]);
+  const handleZoomOut = useCallback(() => zoomAt(zoomRef.current / 1.25), [zoomAt]);
+  const handleResetZoom = useCallback(() => zoomAt(1), [zoomAt]);
 
-  const handleWheel = useCallback((e: React.WheelEvent) => {
-    e.preventDefault();
-    if (e.deltaY < 0) {
-      setZoom(z => Math.min(z + 0.1, 4));
-    } else {
-      setZoom(z => Math.max(z - 0.1, 0.25));
-    }
-  }, []);
+  const zoomAtRef = useRef(zoomAt);
+  zoomAtRef.current = zoomAt;
+  const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = viewportEl;
+    if (!el) return;
+    viewportRef.current = el;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1);
+      const rect = el.getBoundingClientRect();
+      zoomAtRef.current(zoomRef.current * Math.exp(-dy * 0.002), e.clientX - rect.left, e.clientY - rect.top);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [viewportEl]);
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = viewportRef.current;
+    if (!el) return;
+    dragRef.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop };
+    el.setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = viewportRef.current, d = dragRef.current;
+    if (!el || !d) return;
+    el.scrollLeft = d.left - (e.clientX - d.x);
+    el.scrollTop = d.top - (e.clientY - d.y);
+  };
+  const onPointerUp = () => { dragRef.current = null; };
 
   const mapData = useMemo(() => {
     const maxSize = 600;
@@ -152,8 +197,8 @@ const FullMapModal = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[90vw] max-h-[90vh] w-auto">
-        <DialogHeader className="flex flex-row items-center justify-between">
+      <DialogContent className="max-w-none w-screen h-screen p-2 gap-2 flex flex-col rounded-none sm:rounded-none">
+        <DialogHeader className="flex flex-row items-center justify-between space-y-0 pr-8">
           <DialogTitle>World Map</DialogTitle>
           <div className="flex items-center gap-1">
             <Button variant="outline" size="icon" className="h-8 w-8" onClick={handleZoomOut}>
@@ -171,11 +216,15 @@ const FullMapModal = ({
           </div>
         </DialogHeader>
         <div 
-          className="relative overflow-auto max-h-[70vh]"
-          onWheel={handleWheel}
+          ref={setViewportEl}
+          className="relative overflow-auto flex-1 min-h-0 cursor-grab active:cursor-grabbing touch-none bg-background"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
         >
           <div 
-            className="relative origin-top-left transition-transform duration-150"
+            className="relative origin-top-left"
             style={{ 
               width: mapData.scaledWidth * zoom, 
               height: mapData.scaledHeight * zoom,
@@ -184,7 +233,8 @@ const FullMapModal = ({
             <img 
               src={mapData.dataUrl} 
               alt="Full Map"
-              className="w-full h-full"
+              draggable={false}
+              className="w-full h-full select-none"
               style={{ imageRendering: 'pixelated' }}
             />
             
@@ -222,7 +272,7 @@ const FullMapModal = ({
         </div>
         
         {/* Legend */}
-        <div className="flex gap-4 text-xs text-muted-foreground mt-2">
+        <div className="flex gap-4 text-xs text-muted-foreground">
           <div className="flex items-center gap-1">
             <div 
               className="w-3 h-3 rounded-full border border-white"
