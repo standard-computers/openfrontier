@@ -48,6 +48,17 @@ test('projectile damages citizen health by configured damage', () => {
   world.strangers = [{id:'citizen',position:{x:5,y:4},health:80}] as GameWorld['strangers'];
   assert.equal(fireProjectile(world,{x:4,y:4},'gun').world.strangers?.[0].health,55);
 });
+test('a lethal projectile removes the citizen and their partner bond immediately', () => {
+  const world = fixture();
+  world.strangers = [
+    {id:'citizen',position:{x:5,y:4},health:25,partnerId:'partner'},
+    {id:'partner',position:{x:8,y:8},health:80,partnerId:'citizen'},
+  ] as GameWorld['strangers'];
+  const result = fireProjectile(world,{x:4,y:4},'gun');
+  assert.deepEqual(result.world.strangers?.map(citizen => citizen.id), ['partner']);
+  assert.equal(result.world.strangers?.[0].partnerId, undefined);
+  assert.equal(result.message, 'Citizen died');
+});
 test('firing requires an owned source and enabled projectile damage', () => {
   const world = fixture();
   world.map.tiles[4][4].claimedBy = 'other';

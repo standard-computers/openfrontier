@@ -1,4 +1,5 @@
 import type { GameWorld, Position, Resource } from '@/types/game';
+import { removeDeadCitizens } from '@/lib/citizenDeath';
 
 export interface ProjectileShot { from: Position; to: Position; firedAt: number }
 export const normalizeProjectileDistance = (value: number | undefined) => Number.isFinite(value) ? Math.max(1, Math.floor(value ?? 5)) : 5;
@@ -49,8 +50,10 @@ export function fireProjectile(world: GameWorld, from: Position, resourceId: str
   let next = world;
   let message = 'Shot landed on empty ground';
   if (citizenId) {
-    next = { ...world, strangers: world.strangers?.map(s => s.id === citizenId ? { ...s, health: Math.max(0, s.health - weapon.damage) } : s) };
-    message = `Hit citizen for ${weapon.damage} damage`;
+    const injured = world.strangers?.map(s => s.id === citizenId ? { ...s, health: Math.max(0, s.health - weapon.damage) } : s) ?? [];
+    const survivors = removeDeadCitizens(injured);
+    next = { ...world, strangers: survivors };
+    message = survivors.length < injured.length ? 'Citizen died' : `Hit citizen for ${weapon.damage} damage`;
   } else if (hit) {
     const { resource, anchor } = hit;
     if (!resource.destructible || (resource.destroyedBy?.length && !resource.destroyedBy.includes(weapon.id))) {

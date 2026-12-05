@@ -7,6 +7,7 @@ import { countPledgedCitizens, getSovereigntyPopulationLimits, hasPledgeRoom, re
 import { gatherTileResource } from '@/lib/resourceProduction';
 import { addToInventory } from '@/types/game';
 import { applyCitizenHunger, canCitizenGatherHere, consumeCitizenFood, findCitizenFoodStep, getFreeFoodId } from '@/lib/citizenFood';
+import { removeDeadCitizens } from '@/lib/citizenDeath';
 import { getWorldGameHour } from '@/lib/resourceProduction';
 
 const STRANGER_ACTION_INTERVAL = 3000; // Strangers act every 3 seconds (slower than NPCs)
@@ -477,7 +478,8 @@ export const useStrangerBehavior = ({ world, setWorld, saveMapData, memberSovere
         buildingCacheRef.current = { tiles: prev.map.tiles, resources: prev.resources, index: buildings };
         const limits = getSovereigntyPopulationLimits(buildings);
         const gameHour = getWorldGameHour(prev.createdAt, now);
-        const citizens = reconcileCitizenBuildings(returnUnpledgedToUnclaimed(reconcilePledgePopulation(prev.strangers.map(s => applyCitizenHunger(s, gameHour)), limits), currentMap), currentMap, buildings);
+        const hungryCitizens = prev.strangers.map(s => applyCitizenHunger(s, gameHour));
+        const citizens = reconcileCitizenBuildings(returnUnpledgedToUnclaimed(reconcilePledgePopulation(removeDeadCitizens(hungryCitizens), limits), currentMap), currentMap, buildings);
         const pledgedCounts = countPledgedCitizens(citizens);
         const gameDay = Math.max(0, Math.floor((now - new Date(prev.createdAt).getTime()) / 3600000));
         const occupants = countBuildingOccupants(citizens);
@@ -495,10 +497,10 @@ export const useStrangerBehavior = ({ world, setWorld, saveMapData, memberSovere
         }
         
         // Process only a subset of strangers each tick to reduce performance impact
-        const maxStrangersPerTick = Math.min(prev.strangers.length, 50);
-        const startIndex = Math.floor(Math.random() * Math.max(1, prev.strangers.length - maxStrangersPerTick));
+        const maxStrangersPerTick = Math.min(citizens.length, 50);
+        const startIndex = Math.floor(Math.random() * Math.max(1, citizens.length - maxStrangersPerTick));
         
-        for (let i = 0; i < prev.strangers.length; i++) {
+        for (let i = 0; i < citizens.length; i++) {
           const stranger = citizens[i];
           
           // Only process a subset each tick
@@ -533,7 +535,7 @@ export const useStrangerBehavior = ({ world, setWorld, saveMapData, memberSovere
         // Gathering can remove a natural building during this tick.
         const finalBuildings = mapChanged ? buildCitizenBuildingIndex(currentMap, prev.resources) : buildings;
         const finalLimits = mapChanged ? getSovereigntyPopulationLimits(finalBuildings) : limits;
-        const finalCitizens = returnUnpledgedToUnclaimed(reconcilePledgePopulation(updatedStrangers, finalLimits), currentMap);
+        const finalCitizens = removeDeadCitizens(returnUnpledgedToUnclaimed(reconcilePledgePopulation(updatedStrangers, finalLimits), currentMap));
         return {
           ...prev,
           strangers: reconcileCitizenBuildings(processRomance(finalCitizens, currentMap, finalLimits), currentMap, finalBuildings),
