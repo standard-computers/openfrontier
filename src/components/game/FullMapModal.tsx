@@ -2,6 +2,7 @@ import { useMemo, useState, useCallback, useEffect, useRef, useLayoutEffect } fr
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { WorldMap, Position, Market } from '@/types/game';
+import { getFitZoom } from '@/lib/fullMapFit';
 import { ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 
 interface FullMapModalProps {
@@ -48,6 +49,9 @@ const FullMapModal = ({
   // Point (in viewport px) to keep stationary after the next zoom render
   const anchorRef = useRef<{ px: number; py: number; cx: number; cy: number } | null>(null);
   const dragRef = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  // Center the map in the window after the next zoom render
+  const centerRef = useRef(false);
+  const fitToWindowRef = useRef<() => void>(() => {});
 
   const zoomAt = useCallback((next: number, px?: number, py?: number) => {
     const el = viewportRef.current;
@@ -64,16 +68,24 @@ const FullMapModal = ({
 
   useLayoutEffect(() => {
     const el = viewportRef.current;
+    if (!el) return;
     const a = anchorRef.current;
-    if (!el || !a) return;
-    el.scrollLeft = a.cx * zoom - a.px;
-    el.scrollTop = a.cy * zoom - a.py;
-    anchorRef.current = null;
+    if (a) {
+      el.scrollLeft = a.cx * zoom - a.px;
+      el.scrollTop = a.cy * zoom - a.py;
+      anchorRef.current = null;
+      return;
+    }
+    if (centerRef.current) {
+      centerRef.current = false;
+      el.scrollLeft = Math.max(0, (el.scrollWidth - el.clientWidth) / 2);
+      el.scrollTop = Math.max(0, (el.scrollHeight - el.clientHeight) / 2);
+    }
   }, [zoom]);
 
   const handleZoomIn = useCallback(() => zoomAt(zoomRef.current * 1.25), [zoomAt]);
   const handleZoomOut = useCallback(() => zoomAt(zoomRef.current / 1.25), [zoomAt]);
-  const handleResetZoom = useCallback(() => zoomAt(1), [zoomAt]);
+  const handleResetZoom = useCallback(() => fitToWindowRef.current(), []);
 
   const zoomAtRef = useRef(zoomAt);
   zoomAtRef.current = zoomAt;
@@ -189,6 +201,25 @@ const FullMapModal = ({
       scale,
     };
   }, [map, userId, userColor]);
+
+  // Show the whole world in the window: used when it opens and by the reset button.
+  const fitToWindow = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el || !mapData) return;
+    const z = getFitZoom(el.clientWidth, el.clientHeight, mapData.scaledWidth, mapData.scaledHeight, MIN_ZOOM, MAX_ZOOM);
+    anchorRef.current = null;
+    centerRef.current = true;
+    zoomRef.current = z;
+    setZoom(z);
+  }, [mapData]);
+
+  fitToWindowRef.current = fitToWindow;
+
+  useEffect(() => {
+    if (!open) return;
+    const id = requestAnimationFrame(() => fitToWindowRef.current());
+    return () => cancelAnimationFrame(id);
+  }, [open]);
 
   if (!mapData) return null;
 
