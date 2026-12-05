@@ -280,6 +280,7 @@ export const useNPCBehavior = ({ world, setWorld, saveMapData }: UseNPCBehaviorP
     const actionInterval = getNpcActionInterval(world.npcAggression);
     
     const interval = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       const now = Date.now();
       if (now - lastUpdateRef.current < actionInterval) return;
       lastUpdateRef.current = now;

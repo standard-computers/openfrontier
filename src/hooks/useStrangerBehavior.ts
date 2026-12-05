@@ -47,6 +47,7 @@ const isStrangerWalkable = (tile: WorldMap['tiles'][number][number] | undefined)
 const SOVEREIGNTY_CACHE_MS = 15000; // Re-scan the map for territory values at most this often
 
 export const useStrangerBehavior = ({ world, setWorld, saveMapData, memberSovereignties }: UseStrangerBehaviorProps) => {
+  const latestStrangerMapRef = useRef<WorldMap | null>(null);
   const lastUpdateRef = useRef<number>(0);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sovereigntyCacheRef = useRef<{ at: number; data: SovereigntyInfo[] } | null>(null);
@@ -460,6 +461,8 @@ export const useStrangerBehavior = ({ world, setWorld, saveMapData, memberSovere
     if (!world.enableStrangers || !world.strangers || world.strangers.length === 0) return;
     
     const interval = setInterval(() => {
+      // Skip simulation while the game is in a background tab.
+      if (document.visibilityState !== 'visible') return;
       const now = Date.now();
       if (now - lastUpdateRef.current < STRANGER_ACTION_INTERVAL) return;
       lastUpdateRef.current = now;
@@ -517,12 +520,14 @@ export const useStrangerBehavior = ({ world, setWorld, saveMapData, memberSovere
         
         // Schedule a save if map changed
         if (mapChanged) {
-          if (saveTimeoutRef.current) {
-            clearTimeout(saveTimeoutRef.current);
+          // Throttle (not debounce): ticks every 3s would keep resetting a 5s debounce forever.
+          latestStrangerMapRef.current = currentMap;
+          if (!saveTimeoutRef.current) {
+            saveTimeoutRef.current = setTimeout(() => {
+              saveTimeoutRef.current = null;
+              if (latestStrangerMapRef.current) void saveMapData(latestStrangerMapRef.current);
+            }, 5000);
           }
-          saveTimeoutRef.current = setTimeout(() => {
-            saveMapData(currentMap);
-          }, 5000); // Longer delay for strangers to reduce DB writes
         }
         
         // Gathering can remove a natural building during this tick.
@@ -541,6 +546,8 @@ export const useStrangerBehavior = ({ world, setWorld, saveMapData, memberSovere
       clearInterval(interval);
       if (saveTimeoutRef.current) {
         clearTimeout(saveTimeoutRef.current);
+        saveTimeoutRef.current = null;
+        if (latestStrangerMapRef.current) void saveMapData(latestStrangerMapRef.current);
       }
     };
   }, [world.enableStrangers, world.strangers?.length, processStrangerTurn, processRomance, calculateSovereigntyValues, setWorld, saveMapData]);
