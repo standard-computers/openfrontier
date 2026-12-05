@@ -1,4 +1,4 @@
-import { useRef, useEffect, useMemo, useCallback } from 'react';
+import { memo, useRef, useEffect, useMemo, useCallback } from 'react';
 import { WorldMap, TileType } from '@/types/game';
 
 interface CanvasTileRendererProps {
@@ -359,4 +359,4 @@ const CanvasTileRenderer = ({
   );
 };
 
-export default CanvasTileRenderer;
+export default memo(CanvasTileRenderer);

@@ -3,9 +3,13 @@ import { MAX_HEALTH, TILE_TYPES, type MapTile, type Position, type Resource, typ
 export const CITIZEN_HEALTH_LOSS_PER_DAY = 5;
 const land = new Set(TILE_TYPES.filter(t => t.walkable && t.type !== 'water').map(t => t.type));
 
+export const CITIZEN_HUNGER_STEP_HOURS = 0.5;
+
 export function applyCitizenHunger(citizen: Stranger, gameHour: number): Stranger {
   const previous = citizen.lastNutritionHour ?? gameHour;
   const elapsed = Math.max(0, gameHour - previous);
+  // Checkpoints are absolute, so batching small steps loses no hunger but keeps citizen identity stable between ticks.
+  if (citizen.lastNutritionHour !== undefined && elapsed < CITIZEN_HUNGER_STEP_HOURS) return citizen;
   return { ...citizen, health: Math.max(0, citizen.health - elapsed * CITIZEN_HEALTH_LOSS_PER_DAY / 24), lastNutritionHour: gameHour };
 }
 

@@ -41,3 +41,12 @@ describe('citizen food', () => {
     assert.equal(canCitizenGatherHere({ ...citizen, allegiance: undefined }, { ...tile(), claimedBy: undefined }), true);
   });
 });
+describe('citizen hunger batching', () => {
+  test('small time steps keep the same citizen and hunger still accrues from the checkpoint', () => {
+    const start = { ...citizen, lastNutritionHour: 10 };
+    assert.equal(applyCitizenHunger(start, 10.2), start);
+    const later = applyCitizenHunger(start, 34);
+    assert.equal(later.health, 75);
+    assert.equal(later.lastNutritionHour, 34);
+  });
+});

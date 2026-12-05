@@ -1,4 +1,4 @@
-import { useRef, useEffect, useMemo } from 'react';
+import { memo, useRef, useEffect, useMemo } from 'react';
 import { WorldMap, Position, NPC, Area } from '@/types/game';
 
 interface CanvasOverlayRendererProps {
@@ -142,4 +142,4 @@ const CanvasOverlayRenderer = ({
   );
 };
 
-export default CanvasOverlayRenderer;
+export default memo(CanvasOverlayRenderer);
